@@ -1,0 +1,20 @@
+{
+  "id": "/peter-consulting/gestion/",
+  "name": "Peter Consulting — Gestion",
+  "short_name": "Peter Gestion",
+  "description": "Espace gestionnaire du cyber Peter Consulting : ventes, achats, investissements, dépenses et stock.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "/peter-consulting/gestion/index.html",
+  "scope": "/peter-consulting/gestion/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0B2C4D",
+  "theme_color": "#0B2C4D",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    { "src": "/peter-consulting/assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/peter-consulting/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/peter-consulting/assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
