@@ -228,6 +228,186 @@
   function unreadCount(state) { return state.journal.filter(function (x) { return !x.lu; }).length; }
   function markAllRead(state) { state.journal.forEach(function (x) { x.lu = true; }); }
 
+
+  /* ---------- Analyse du chiffre d'affaires ---------- */
+  function normKey(s) { var t = String(s || '').toLowerCase(); return t.normalize ? t.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : t; }
+
+  /* Chiffre d'affaires par article vendu.
+     periode : 'tous' (cumul depuis l'ouverture) ou cle de mois 'AAAA-MM'. */
+  function caParArticle(state, periode) {
+    var mois = (periode && periode !== 'tous') ? String(periode) : null;
+    var map = {}, tot = 0;
+    (state.ventes || []).forEach(function (v) {
+      if (mois && String(v.date || '').slice(0, 7) !== mois) return;
+      (v.lignes || []).forEach(function (l) {
+        var m = num(l.montant); if (!(m > 0)) return;
+        var id = (l.itemId && l.itemId !== 'autre') ? l.itemId : '';
+        var art = id ? state.catalogue.find(function (x) { return x.id === id; }) : null;
+        var nom = (art && art.nom) || String(l.nom || '').trim() || 'Autre recette';
+        var k = id ? ('id:' + id) : ('nom:' + normKey(l.nom || 'autre'));
+        if (!map[k]) map[k] = { cle: k, nom: nom, cat: (art && art.cat) || l.cat || 'autre', montant: 0, lignes: 0, jours: {} };
+        map[k].montant += m; map[k].lignes += 1; map[k].jours[String(v.date || '')] = 1;
+        tot += m;
+      });
+    });
+    return Object.keys(map).map(function (k) {
+      var x = map[k];
+      x.catNom = catNom(x.cat);
+      x.nbJours = Object.keys(x.jours).length; delete x.jours;
+      x.part = tot > 0 ? (x.montant / tot * 100) : 0;
+      return x;
+    }).sort(function (a, b) { return (b.montant - a.montant) || a.nom.localeCompare(b.nom, 'fr'); });
+  }
+
+  /* Chiffre d'affaires et soldes mois par mois (le plus recent en premier). */
+  function caParMois(state) {
+    var map = {};
+    function fiche(mk) { if (!map[mk]) map[mk] = { mois: mk, libelle: monthLabel(mk), recettes: 0, achatsMarchandises: 0, investissements: 0, depenses: 0, nbVentes: 0, jours: {} }; return map[mk]; }
+    (state.ventes || []).forEach(function (v) { var mk = String(v.date || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(mk)) return; var f = fiche(mk); f.recettes += venteTotal(v); f.nbVentes += 1; f.jours[String(v.date)] = 1; });
+    (state.achats || []).forEach(function (a) { var mk = String(a.date || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(mk)) return; var f = fiche(mk); if (a.type === 'investissement') f.investissements += achatTotal(a); else f.achatsMarchandises += achatTotal(a); });
+    (state.depenses || []).forEach(function (d) { var mk = String(d.date || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(mk)) return; var f = fiche(mk); f.depenses += num(d.montant); });
+    fiche(monthKey());
+    return Object.keys(map).sort().reverse().map(function (mk) {
+      var f = map[mk];
+      f.nbJours = Object.keys(f.jours).length; delete f.jours;
+      f.sorties = f.achatsMarchandises + f.investissements + f.depenses;
+      f.solde = f.recettes - f.sorties;
+      return f;
+    });
+  }
+  function caTotal(state) { return totalVentes(state.ventes || []); }
+
+  /* ---------- Export CSV ---------- */
+  function csvNumber(n) { var v = Math.round(num(n) * 100) / 100; return String(v).replace('.', ','); }
+  function csvCell(v) {
+    var s = (v === null || v === undefined) ? '' : String(v);
+    if (!/^-?\d+(,\d+)?$/.test(s) && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    if (/[";\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+  function csvBuild(rows) { return '\ufeff' + rows.map(function (r) { return r.map(csvCell).join(';'); }).join('\r\n') + '\r\n'; }
+  function dtFr(iso) { if (!iso) return ''; var d = new Date(iso); if (isNaN(d.getTime())) return ''; return formatDateShort(todayISO(d)) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function parDateAsc(a, b) { return String(a.date + (a.createdAt || '')).localeCompare(String(b.date + (b.createdAt || ''))); }
+
+  /* Toutes les donnees enregistrees par le gerant, une ligne par element. */
+  function lignesBaseComplete(state) {
+    var items = [];
+    function pousser(date, createdAt, row) { items.push({ ord: String(date || '') + String(createdAt || ''), row: row }); }
+    (state.ventes || []).forEach(function (v) {
+      (v.lignes || []).forEach(function (l) {
+        pousser(v.date, v.createdAt, ['Vente', formatDateShort(v.date), monthLabel(monthKey(v.date)), catNom(l.cat || 'autre'), l.nom || catLabel(state, l.itemId) || 'Article', '', '', csvNumber(l.montant), v.agent || '', v.note || '', dtFr(v.createdAt)]);
+      });
+    });
+    (state.achats || []).forEach(function (a) {
+      if (a.type === 'investissement') {
+        pousser(a.date, a.createdAt, ['Investissement', formatDateShort(a.date), monthLabel(monthKey(a.date)), a.categorieInvest || 'Équipement', a.designation || '', '', '', csvNumber(a.montant), a.fournisseur || '', a.note || '', dtFr(a.createdAt)]);
+      } else {
+        (a.lignes || []).forEach(function (l) {
+          pousser(a.date, a.createdAt, ['Achat de marchandises', formatDateShort(a.date), monthLabel(monthKey(a.date)), 'Marchandises', l.nom || stockNom(state, l.articleId) || '', csvNumber(l.qte), csvNumber(l.pu), csvNumber(num(l.qte) * num(l.pu)), a.fournisseur || '', a.note || '', dtFr(a.createdAt)]);
+        });
+      }
+    });
+    (state.depenses || []).forEach(function (d) {
+      pousser(d.date, d.createdAt, ['Dépense', formatDateShort(d.date), monthLabel(monthKey(d.date)), d.categorie || 'Divers', d.libelle || '', '', '', csvNumber(d.montant), '', d.note || '', dtFr(d.createdAt)]);
+    });
+    (state.mouvements || []).forEach(function (m) {
+      var q = num(m.qte), pu = num(m.pu);
+      pousser(m.date, m.createdAt, ['Stock', formatDateShort(m.date), monthLabel(monthKey(m.date)), (m.sens === 'entree' ? 'Entrée' : 'Sortie') + (m.motif ? ' - ' + m.motif : ''), stockNom(state, m.articleId), csvNumber(q), pu > 0 ? csvNumber(pu) : '', pu > 0 ? csvNumber(q * pu) : '', '', m.note || '', dtFr(m.createdAt)]);
+    });
+    items.sort(function (a, b) { return a.ord.localeCompare(b.ord); });
+    return [['Module', 'Date', 'Mois', 'Catégorie', 'Désignation', 'Quantité', 'Prix unitaire (FCFA)', 'Montant (FCFA)', 'Tiers', 'Observation', 'Saisi le']].concat(items.map(function (x) { return x.row; }));
+  }
+
+  function lignesVentesArticles(state) {
+    var rows = [];
+    (state.ventes || []).slice().sort(parDateAsc).forEach(function (v) {
+      (v.lignes || []).forEach(function (l) {
+        rows.push([formatDateShort(v.date), monthLabel(monthKey(v.date)), v.agent || '', l.nom || catLabel(state, l.itemId) || '', catNom(l.cat || 'autre'), csvNumber(l.montant), v.note || '', dtFr(v.createdAt)]);
+      });
+    });
+    return [['Date', 'Mois', 'Agent responsable', 'Article ou service', 'Catégorie', 'Montant (FCFA)', 'Observation de la vente', 'Saisi le']].concat(rows);
+  }
+  function lignesVentesJournees(state) {
+    var rows = (state.ventes || []).slice().sort(parDateAsc).map(function (v) {
+      return [formatDateShort(v.date), monthLabel(monthKey(v.date)), v.agent || '', (v.lignes || []).length, csvNumber(venteTotal(v)), v.note || '', dtFr(v.createdAt)];
+    });
+    return [['Date', 'Mois', 'Agent responsable', "Nombre d'articles vendus", "Chiffre d'affaires du jour (FCFA)", 'Observation', 'Saisi le']].concat(rows);
+  }
+  function lignesAchats(state) {
+    var rows = [];
+    (state.achats || []).slice().sort(parDateAsc).forEach(function (a) {
+      var base = [formatDateShort(a.date), monthLabel(monthKey(a.date))];
+      if (a.type === 'investissement') {
+        rows.push(base.concat(['Investissement', a.categorieInvest || '', a.designation || '', '', '', csvNumber(a.montant), a.fournisseur || '', a.note || '', dtFr(a.createdAt)]));
+      } else {
+        (a.lignes || []).forEach(function (l) {
+          rows.push(base.concat(['Achat de marchandises', 'Marchandises', l.nom || stockNom(state, l.articleId) || '', csvNumber(l.qte), csvNumber(l.pu), csvNumber(num(l.qte) * num(l.pu)), a.fournisseur || '', a.note || '', dtFr(a.createdAt)]));
+        });
+      }
+    });
+    return [['Date', 'Mois', 'Type', 'Catégorie', 'Désignation ou article', 'Quantité', 'Prix unitaire (FCFA)', 'Montant (FCFA)', 'Fournisseur', 'Observation', 'Saisi le']].concat(rows);
+  }
+  function lignesDepenses(state) {
+    return [['Date', 'Mois', 'Poste de dépense', 'Libellé', 'Montant (FCFA)', 'Observation', 'Saisi le']].concat((state.depenses || []).slice().sort(parDateAsc).map(function (d) {
+      return [formatDateShort(d.date), monthLabel(monthKey(d.date)), d.categorie || '', d.libelle || '', csvNumber(d.montant), d.note || '', dtFr(d.createdAt)];
+    }));
+  }
+  function lignesStockEtat(state) {
+    var infos = stockInfo(state).slice().sort(function (a, b) { return a.nom.localeCompare(b.nom, 'fr'); });
+    return [['Article', "Seuil d'alerte", 'Entrées', 'Sorties', 'Solde', "Dernier prix d'achat (FCFA)", 'Valeur du stock (FCFA)', 'Statut']].concat(infos.map(function (it) {
+      return [it.nom, csvNumber(it.seuil), csvNumber(it.entrees), csvNumber(it.sorties), csvNumber(it.solde), it.dernierPrix > 0 ? csvNumber(it.dernierPrix) : '', csvNumber(it.valeur), it.solde <= 0 ? 'Rupture' : (it.alerte ? 'Stock bas' : 'Disponible')];
+    }));
+  }
+  function lignesStockMouvements(state) {
+    var rows = (state.mouvements || []).slice().sort(parDateAsc).map(function (m) {
+      var q = num(m.qte), pu = num(m.pu);
+      return [formatDateShort(m.date), monthLabel(monthKey(m.date)), stockNom(state, m.articleId), m.sens === 'entree' ? 'Entrée' : 'Sortie', csvNumber(q), pu > 0 ? csvNumber(pu) : '', pu > 0 ? csvNumber(q * pu) : '', m.motif || '', m.note || '', dtFr(m.createdAt)];
+    });
+    return [['Date', 'Mois', 'Article', 'Sens', 'Quantité', 'Prix unitaire (FCFA)', 'Valeur (FCFA)', 'Motif', 'Observation', 'Saisi le']].concat(rows);
+  }
+  function lignesCaParMois(state) {
+    var rows = caParMois(state).slice().reverse().map(function (m) {
+      return [m.libelle, csvNumber(m.recettes), csvNumber(m.achatsMarchandises), csvNumber(m.investissements), csvNumber(m.depenses), csvNumber(m.sorties), csvNumber(m.solde), csvNumber(m.nbJours)];
+    });
+    return [['Mois', "Chiffre d'affaires (FCFA)", 'Achats de marchandises (FCFA)', 'Investissements (FCFA)', 'Dépenses (FCFA)', 'Sorties totales (FCFA)', 'Solde (FCFA)', 'Journées de vente']].concat(rows);
+  }
+  function lignesCaParArticle(state) {
+    var rows = caParArticle(state, 'tous').map(function (x, i) {
+      return [i + 1, x.nom, x.catNom, csvNumber(x.montant), csvNumber(Math.round(x.part * 10) / 10), csvNumber(x.nbJours), csvNumber(x.lignes)];
+    });
+    return [['Rang', 'Article ou service', 'Catégorie', "Chiffre d'affaires (FCFA)", 'Part des recettes (%)', 'Jours de vente', 'Lignes de vente']].concat(rows);
+  }
+  function lignesJournal(state) {
+    var actions = { ajout: 'Ajout', modification: 'Modification', suppression: 'Suppression', mouvement: 'Mouvement' };
+    var modules = { ventes: 'Ventes', achats: 'Achats', depenses: 'Dépenses', stock: 'Stock', catalogue: 'Catalogue' };
+    var rows = (state.journal || []).map(function (e) {
+      return [dtFr(e.at), actions[e.action] || e.action || '', modules[e.module] || e.module || '', e.titre || '', (e.detail || []).join(' | '), e.par || '', e.lu ? 'Oui' : 'Non'];
+    });
+    return [['Date et heure', 'Action', 'Module', 'Titre', 'Détail', 'Auteur', 'Lu']].concat(rows);
+  }
+
+  var CSV_EXPORTS = [
+    { kind: 'complete', titre: 'Base complète', fichier: 'base-complete', desc: 'Tout ce que le gérant a enregistré : ventes, achats, dépenses et stock, réunis dans un seul fichier.', build: lignesBaseComplete },
+    { kind: 'ca_mois', titre: "Chiffre d'affaires par mois", fichier: 'ca-par-mois', desc: 'Recettes, achats, dépenses et solde de chaque mois.', build: lignesCaParMois },
+    { kind: 'ca_articles', titre: "Chiffre d'affaires par article", fichier: 'ca-par-article', desc: "Classement des articles depuis l'ouverture, avec leur part des recettes.", build: lignesCaParArticle },
+    { kind: 'ventes_articles', titre: 'Ventes par article et par jour', fichier: 'ventes-par-article', desc: 'Chaque article vendu, avec son montant, l\'agent et la date.', build: lignesVentesArticles },
+    { kind: 'ventes_journees', titre: 'Ventes par jour', fichier: 'ventes-par-jour', desc: 'Le total encaissé chaque jour.', build: lignesVentesJournees },
+    { kind: 'achats', titre: 'Achats & investissements', fichier: 'achats', desc: 'Marchandises achetées et équipements, avec quantités et prix.', build: lignesAchats },
+    { kind: 'depenses', titre: 'Dépenses', fichier: 'depenses', desc: 'Toutes les charges enregistrées, par poste.', build: lignesDepenses },
+    { kind: 'stock_mouvements', titre: 'Mouvements de stock', fichier: 'stock-mouvements', desc: 'Entrées et sorties article par article.', build: lignesStockMouvements },
+    { kind: 'stock_etat', titre: 'État du stock', fichier: 'stock-etat', desc: "Solde, seuil d'alerte et valeur actuelle de chaque article.", build: lignesStockEtat },
+    { kind: 'journal', titre: 'Journal des modifications', fichier: 'journal', desc: 'Historique des ajouts, modifications et suppressions du gérant.', build: lignesJournal }
+  ];
+  function csvExport(state, kind) {
+    var def = null; CSV_EXPORTS.forEach(function (d) { if (d.kind === kind) def = d; });
+    if (!def) return null;
+    var rows = def.build(state);
+    return { kind: def.kind, titre: def.titre, filename: 'peter-consulting_' + def.fichier + '_' + todayISO() + '.csv', content: csvBuild(rows), lignes: rows.length - 1 };
+  }
+  function csvCatalogue(state) {
+    return CSV_EXPORTS.map(function (d) { var rows = d.build(state); return { kind: d.kind, titre: d.titre, desc: d.desc, lignes: rows.length - 1 }; });
+  }
+
   global.PC = {
     ENTREPRISE: ENTREPRISE, DEVISE: DEVISE, VERSION: VERSION, CATS: CATS, CATALOGUE_VENTES: CATALOGUE_VENTES, CATALOGUE_STOCK: CATALOGUE_STOCK,
     CATS_DEPENSES: CATS_DEPENSES, MOTIFS_SORTIE: MOTIFS_SORTIE, MOTIFS_ENTREE: MOTIFS_ENTREE,
@@ -238,6 +418,7 @@
     totalVentes: totalVentes, totalDepenses: totalDepenses, totalAchats: totalAchats, totalInvestissements: totalInvestissements, totalAchatsMarchandises: totalAchatsMarchandises,
     stockInfo: stockInfo, stockValeur: stockValeur, stockAlertes: stockAlertes, dashboard: dashboard, series: series,
     recettesParCategorie: recettesParCategorie, topArticles: topArticles, depensesParCategorie: depensesParCategorie,
+    caParArticle: caParArticle, caParMois: caParMois, caTotal: caTotal, csvExport: csvExport, csvCatalogue: csvCatalogue, csvBuild: csvBuild,
     logChange: logChange, unreadCount: unreadCount, markAllRead: markAllRead
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.PC;
