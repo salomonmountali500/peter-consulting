@@ -8,7 +8,7 @@
   var AGENT_KEY = 'pc_agent_v1';
 
   var vault = null, state = null, dataKey = null;
-  var tab = 'bord', listMonth = C.monthKey(), modal = null, draft = null;
+  var tab = 'bord', listMonth = C.monthKey(), modal = null, draft = null, analysePeriode = 'tous', analyseLimit = 12;
   var saving = 'idle', toastTimer = null, journalLimit = 40, deferredPrompt = null;
   var saveChain = Promise.resolve(), pollTimer = null;
 
@@ -51,6 +51,7 @@
     warn: '<path d="M12 3.5 2.8 19.5h18.4z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.2" r=".6"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="8" r=".6"/>',
     calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+    chart: '<path d="M4 20.5h16"/><path d="M7.5 20.5v-6.5"/><path d="M12 20.5V4.5"/><path d="M16.5 20.5v-10"/>',
     download: '<path d="M12 4v11"/><path d="M7.5 11l4.5 4.5 4.5-4.5"/><path d="M4.5 20h15"/>'
   };
   function ico(n, s) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"' + (s ? ' width="' + s + '" height="' + s + '"' : '') + ' aria-hidden="true">' + (ICONS[n] || '') + '</svg>'; }
@@ -124,7 +125,7 @@
   function onLogged(v, u) {
     vault = v; state = C.migrate(u.state); dataKey = u.dataKeyB64;
     try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ role: ROLE, dataKey: dataKey })); } catch (e) {}
-    tab = 'bord'; listMonth = C.monthKey(); modal = null; draft = null; saving = 'saved';
+    tab = 'bord'; listMonth = C.monthKey(); analysePeriode = 'tous'; analyseLimit = 12; modal = null; draft = null; saving = 'saved';
     render(); startPolling();
   }
   function logout() {
@@ -144,7 +145,7 @@
 
   /* ---------- structure générale ---------- */
   var TABS_MANAGER = [ { id: 'bord', nom: 'Bord', ico: 'home' }, { id: 'ventes', nom: 'Ventes', ico: 'cart' }, { id: 'achats', nom: 'Achats', ico: 'bag' }, { id: 'depenses', nom: 'Dépenses', ico: 'wallet' }, { id: 'stock', nom: 'Stock', ico: 'box' }, { id: 'reglages', nom: 'Réglages', ico: 'gear' } ];
-  var TABS_OWNER = [ { id: 'bord', nom: 'Bord', ico: 'home' }, { id: 'ventes', nom: 'Ventes', ico: 'cart' }, { id: 'achats', nom: 'Achats', ico: 'bag' }, { id: 'depenses', nom: 'Dépenses', ico: 'wallet' }, { id: 'stock', nom: 'Stock', ico: 'box' }, { id: 'journal', nom: 'Journal', ico: 'bell' } ];
+  var TABS_OWNER = [ { id: 'bord', nom: 'Bord', ico: 'home' }, { id: 'ventes', nom: 'Ventes', ico: 'cart' }, { id: 'achats', nom: 'Achats', ico: 'bag' }, { id: 'depenses', nom: 'Dépenses', ico: 'wallet' }, { id: 'stock', nom: 'Stock', ico: 'box' }, { id: 'analyse', nom: 'Analyse', ico: 'chart' }, { id: 'journal', nom: 'Journal', ico: 'bell' } ];
 
   function headerHtml() {
     var unread = IS_OWNER ? C.unreadCount(state) : 0;
@@ -157,7 +158,7 @@
   function navHtml() {
     var tabs = IS_OWNER ? TABS_OWNER : TABS_MANAGER;
     var unread = IS_OWNER ? C.unreadCount(state) : 0;
-    return '<nav class="bottom-nav">' + tabs.map(function (t) {
+    return '<nav class="bottom-nav' + (tabs.length > 6 ? ' dense' : '') + '">' + tabs.map(function (t) {
       var dot = (t.id === 'journal' && unread) ? '<span style="position:absolute;top:1px;right:calc(50% - 21px);background:#B9362A;color:#fff;font-size:.6rem;font-weight:800;min-width:16px;height:16px;border-radius:999px;display:flex;align-items:center;justify-content:center;padding:0 3px">' + (unread > 9 ? '9+' : unread) + '</span>' : '';
       return '<button class="nav-btn' + (tab === t.id ? ' active' : '') + '" data-act="nav" data-tab="' + t.id + '" style="position:relative"><span class="nav-ico">' + ico(t.ico) + '</span>' + esc(t.nom) + dot + '</button>';
     }).join('') + '</nav>';
@@ -184,6 +185,7 @@
       case 'achats': return h + achatsHtml();
       case 'depenses': return h + depensesHtml();
       case 'stock': return h + stockHtml();
+      case 'analyse': return h + analyseHtml();
       case 'journal': return journalHtml();
       case 'reglages': return reglagesHtml();
       default: return h;
@@ -256,6 +258,7 @@
       '<div class="stat"><div class="lbl">Achats &amp; invest.</div><div class="val">' + esc(fcfa(d.achatsMois)) + '</div><div class="hint">' + d.achatsMoisNb + ' opération(s)</div></div>' +
       '<div class="stat blue"><div class="lbl">Valeur du stock</div><div class="val">' + esc(fcfa(C.stockValeur(state))) + '</div><div class="hint">au dernier prix d\'achat</div></div>' +
       '<div class="stat ' + (alerts.length ? 'warn' : 'good') + '"><div class="lbl">Alertes de stock</div><div class="val">' + alerts.length + '</div><div class="hint">article(s) au seuil</div></div></div>';
+    h += '<div class="card"><h2 class="mb8">Analyse &amp; données</h2><p class="small muted" style="margin:0 0 10px">Chiffre d\'affaires par article vendu, chiffre d\'affaires mois par mois, et téléchargement de la base en fichier CSV pour Excel.</p><div class="btn-row"><button class="btn btn-soft" data-act="nav" data-tab="analyse">' + ico('chart') + ' Voir l\'analyse</button><button class="btn btn-outline" data-act="csv" data-kind="complete">' + ico('download') + ' Base complète (CSV)</button></div></div>';
     h += '<div class="card"><h2 class="mb8">Recettes et sorties — 14 derniers jours</h2>' + chartHtml(C.series(state, C.lastDays(14))) + '</div>';
     if (recCat.length) {
       var tot = recCat.reduce(function (s, x) { return s + x.montant; }, 0) || 1;
@@ -272,10 +275,108 @@
       }).join('') + '</div>';
     }
     var top = C.topArticles(state, d.mois, 5);
-    if (top.length) h += '<div class="card"><h2 class="mb8">Top 5 des prestations du mois</h2>' + top.map(function (t, i) { return '<div class="list-line"><div class="avatar" style="width:32px;height:32px;font-size:.8rem">' + (i + 1) + '</div><div class="grow small bold truncate">' + esc(t.nom) + '</div><span class="amount-in">' + esc(fcfa(t.montant)) + '</span></div>'; }).join('') + '</div>';
+    if (top.length) h += '<div class="card"><div class="row between mb8"><h2>Top 5 des articles du mois</h2><button class="link" data-act="nav" data-tab="analyse">Tout voir</button></div>' + top.map(function (t, i) { return '<div class="list-line"><div class="avatar" style="width:32px;height:32px;font-size:.8rem">' + (i + 1) + '</div><div class="grow small bold truncate">' + esc(t.nom) + '</div><span class="amount-in">' + esc(fcfa(t.montant)) + '</span></div>'; }).join('') + '</div>';
     if (alerts.length) h += '<div class="card"><h2 class="mb8">Stock à surveiller</h2>' + alerts.slice(0, 6).map(function (a) { return '<div class="list-line"><div class="mini-ico ' + (a.solde <= 0 ? 'out' : 'in') + '">' + ico('box') + '</div><div class="grow"><div class="small bold">' + esc(a.nom) + '</div><div class="tiny muted">Solde : ' + a.solde + ' · seuil : ' + a.seuil + '</div></div><span class="badge ' + (a.solde <= 0 ? 'bad' : 'warn') + '">' + (a.solde <= 0 ? 'Rupture' : 'Stock bas') + '</span></div>'; }).join('') + '</div>';
     h += '<div class="card"><h2 class="mb8">Dernières opérations</h2>' + dernieresOperationsHtml() + '</div>';
     return h;
+  }
+
+  /* ---------- analyse du chiffre d'affaires (espace propriétaire) ---------- */
+  var MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+  function periodeOptions(selected) {
+    var rows = C.caParMois(state);
+    var html = '<option value="tous"' + (selected === 'tous' ? ' selected' : '') + '>Tous les mois (cumul depuis l\'ouverture)</option>';
+    html += rows.map(function (m) { return '<option value="' + m.mois + '"' + (m.mois === selected ? ' selected' : '') + '>' + esc(m.libelle) + (m.mois === C.monthKey() ? ' (en cours)' : '') + '</option>'; }).join('');
+    return html;
+  }
+
+  function monthlyChartHtml(rows) {
+    var list = rows.slice().sort(function (a, b) { return a.mois.localeCompare(b.mois); });
+    if (list.length > 12) list = list.slice(list.length - 12);
+    var max = niceMax(Math.max.apply(null, list.map(function (m) { return m.recettes; })));
+    var cols = list.map(function (m) {
+      var hp = Math.round(m.recettes / max * 100);
+      var p = m.mois.split('-');
+      var lab = MOIS_COURTS[Number(p[1]) - 1] || m.mois;
+      return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px" title="' + esc(m.libelle) + ' — ' + esc(fcfa(m.recettes)) + '">' +
+        '<div style="height:104px;width:100%;display:flex;align-items:flex-end;justify-content:center">' +
+        '<div style="width:62%;max-width:26px;height:' + Math.max(m.recettes > 0 ? 4 : 1, hp) + '%;background:linear-gradient(180deg,#1D7FD0,#0B5FA5);border-radius:6px 6px 2px 2px;opacity:' + (m.recettes > 0 ? 1 : .25) + '"></div>' +
+        '</div><div class="tiny muted" style="font-size:.62rem;line-height:1.15;text-align:center;white-space:nowrap">' + esc(lab) + '<br>' + esc(p[0]) + '</div></div>';
+    }).join('');
+    return '<div class="chart"><div style="display:flex;gap:3px;align-items:flex-end">' + cols + '</div><div class="legend"><span><i style="background:#0B5FA5"></i>Chiffre d\'affaires</span><span class="muted">Montants en FCFA · ' + (rows.length > 12 ? '12 derniers mois' : 'tous les mois') + '</span></div></div>';
+  }
+
+  function analyseHtml() {
+    var total = C.caTotal(state);
+    var mois = C.caParMois(state);
+    var mk = C.monthKey();
+    var courant = null; mois.forEach(function (m) { if (m.mois === mk) courant = m; });
+    var h = '<div class="page-head"><div><h1>Analyse du chiffre d\'affaires</h1><p>Par article vendu et par mois</p></div></div>';
+    h += '<div class="stat-grid"><div class="stat blue"><div class="lbl">Chiffre d\'affaires total</div><div class="val" style="font-size:1.02rem">' + esc(fcfa(total)) + '</div><div class="hint">depuis l\'ouverture</div></div>' +
+      '<div class="stat"><div class="lbl">' + esc(C.monthLabel(mk)) + '</div><div class="val" style="font-size:1.02rem">' + esc(fcfa(courant ? courant.recettes : 0)) + '</div><div class="hint">' + ((courant && courant.nbJours) || 0) + ' journée(s) de vente</div></div></div>';
+
+    /* Chiffre d'affaires mois par mois */
+    h += '<div class="card"><h2 class="mb8">Chiffre d\'affaires par mois</h2>';
+    if (total > 0 || mois.length > 1) {
+      h += monthlyChartHtml(mois);
+      var cumul = total || 1;
+      h += '<div class="mt12">' + mois.map(function (m) {
+        var part = Math.round(m.recettes / cumul * 100);
+        return '<div class="list-line"><div class="grow" style="min-width:0"><div class="small bold">' + esc(m.libelle) + (m.mois === mk ? ' <span class="badge info">En cours</span>' : '') + '</div>' +
+          '<div class="tiny muted">Sorties ' + esc(fcfa(m.sorties)) + ' · Solde <b style="color:' + (m.solde < 0 ? 'var(--bad)' : 'var(--ok)') + '">' + esc(fcfa(m.solde)) + '</b></div></div>' +
+          '<div class="right" style="flex:none"><div class="small bold" style="color:var(--navy);white-space:nowrap">' + esc(fcfa(m.recettes)) + '</div><div class="tiny muted">' + part + ' % du CA</div></div></div>';
+      }).join('') + '</div>';
+    } else h += '<p class="small muted" style="margin:0">Aucune vente enregistrée pour le moment. Le chiffre d\'affaires de chaque mois apparaîtra ici dès la première vente.</p>';
+    h += '</div>';
+
+    /* Chiffre d'affaires par article vendu */
+    var art = C.caParArticle(state, analysePeriode);
+    var totalArt = art.reduce(function (s, x) { return s + x.montant; }, 0);
+    h += '<div class="card"><h2 class="mb8">Chiffre d\'affaires par article vendu</h2>' +
+      '<div class="field" style="max-width:300px"><label for="caPeriode">Période analysée</label><select id="caPeriode" data-b="caPeriode">' + periodeOptions(analysePeriode) + '</select></div>';
+    if (!art.length) h += '<p class="small muted" style="margin:0">Aucune vente enregistrée pour cette période.</p>';
+    else {
+      h += '<p class="tiny muted" style="margin:-6px 0 10px">' + art.length + ' article' + (art.length > 1 ? 's' : '') + ' vendu' + (art.length > 1 ? 's' : '') + ' pour ' + esc(fcfa(totalArt)) + ' de recettes sur la période. Classement du plus fort chiffre d\'affaires au plus faible.</p>';
+      h += art.slice(0, analyseLimit).map(function (x, i) {
+        var pct = Math.round(x.part * 10) / 10;
+        return '<div style="margin-bottom:12px"><div class="row between" style="gap:8px;align-items:flex-start"><div class="row grow" style="min-width:0;gap:8px;align-items:flex-start">' +
+          '<div class="avatar" style="width:28px;height:28px;font-size:.74rem' + (i === 0 ? '' : ';background:#EDF2F7;color:#5D6C7D;border-color:#DDE6EF') + '">' + (i + 1) + '</div>' +
+          '<div class="grow" style="min-width:0"><div class="small bold" style="line-height:1.25">' + esc(x.nom) + (i === 0 ? ' <span class="badge ok">Meilleure vente</span>' : '') + '</div>' +
+          '<div class="tiny muted">' + esc(x.catNom) + ' · vendu sur ' + x.nbJours + ' jour' + (x.nbJours > 1 ? 's' : '') + '</div></div></div>' +
+          '<div class="right" style="flex:none"><div class="small bold" style="color:var(--navy);white-space:nowrap">' + esc(fcfa(x.montant)) + '</div><div class="tiny muted">' + String(pct).replace('.', ',') + ' %</div></div></div>' +
+          '<div style="height:8px;background:#E8F1F9;border-radius:99px;margin-top:5px;overflow:hidden"><div style="height:100%;width:' + Math.max(x.part, 2) + '%;background:linear-gradient(90deg,' + (i === 0 ? '#0B5FA5,#1D7FD0' : '#7FB4DF,#9CC8EA') + ');border-radius:99px"></div></div></div>';
+      }).join('');
+      if (art.length > analyseLimit) h += '<button class="btn btn-outline btn-block mt8" data-act="analyse-more">Afficher les ' + (art.length - analyseLimit) + ' autre' + (art.length - analyseLimit > 1 ? 's' : '') + ' article' + (art.length - analyseLimit > 1 ? 's' : '') + '</button>';
+    }
+    h += '</div>';
+
+    /* Téléchargement CSV */
+    var cat = C.csvCatalogue(state);
+    h += '<div class="card"><div class="row between mb8"><h2>Télécharger les données (CSV)</h2><span class="badge info">Excel</span></div>' +
+      '<p class="small muted" style="margin:0 0 10px">Fichiers tableur lisibles dans Excel, LibreOffice ou Google Sheets (séparateur point-virgule, accents conservés). Ils reprennent les enregistrements du gérant ; le téléchargement ne modifie rien.</p>' +
+      '<button class="btn btn-primary btn-block" data-act="csv" data-kind="complete">' + ico('download') + ' Télécharger la base complète</button>' +
+      '<p class="tiny muted center" style="margin:6px 0 0">' + (cat[0] ? cat[0].lignes : 0) + ' ligne(s) : ventes, achats, dépenses et stock réunis dans un seul fichier</p>' +
+      '<div class="sec-head"><h2 style="font-size:.95rem">Un fichier par table</h2></div>' +
+      cat.slice(1).map(function (c) {
+        return '<div class="list-line" style="align-items:flex-start"><div class="grow" style="min-width:0"><div class="small bold">' + esc(c.titre) + '</div><div class="tiny muted" style="margin-top:2px">' + esc(c.desc) + '</div><div class="tiny muted" style="margin-top:2px">' + c.lignes + ' ligne' + (c.lignes > 1 ? 's' : '') + '</div></div><button class="btn btn-sm btn-soft" data-act="csv" data-kind="' + c.kind + '" aria-label="Télécharger ' + esc(c.titre) + '">' + ico('download') + ' CSV</button></div>';
+      }).join('') +
+      '</div>';
+    return h;
+  }
+
+  function exportCsv(kind) {
+    var f = C.csvExport(state, kind);
+    if (!f) { toast('Export indisponible.', true); return; }
+    try {
+      var blob = new Blob([f.content], { type: 'text/csv;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = f.filename; a.rel = 'noopener'; a.style.display = 'none';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); URL.revokeObjectURL(url); }, 4000);
+      toast('Fichier prêt : ' + f.filename + ' (' + f.lignes + ' ligne' + (f.lignes > 1 ? 's' : '') + ').');
+    } catch (e) { toast('Téléchargement impossible sur ce navigateur.', true); }
   }
 
   /* ---------- listes : ventes, achats, dépenses ---------- */
@@ -759,6 +860,7 @@
     if (!el || !el.getAttribute) return;
     if (el.id === 'stockSearch') { filterStock(el.value); return; }
     if (el.id === 'fMonth') { listMonth = el.value || C.monthKey(); render(); return; }
+    if (el.id === 'caPeriode') { analysePeriode = el.value || 'tous'; analyseLimit = 12; render(); return; }
     var b = el.getAttribute('data-b');
     if (!b) return;
     if (b === 'agentDef') { try { localStorage.setItem(AGENT_KEY, String(el.value || '').trim()); } catch (e) {} return; }
@@ -830,6 +932,8 @@
     if (act === 'save-stockarticle') return saveStockArticle();
     if (act === 'journal-read') return markRead();
     if (act === 'journal-more') { journalLimit += 40; render(); return; }
+    if (act === 'analyse-more') { analyseLimit += 20; render(); return; }
+    if (act === 'csv') { exportCsv(el.getAttribute('data-kind')); return; }
   }
 
   /* ---------- démarrage ---------- */
@@ -844,7 +948,7 @@
     if (saved && saved.role === ROLE && saved.dataKey) {
       $('app').innerHTML = '<div class="loading-screen"><img src="../assets/logo.png" alt="Peter Consulting"><div class="spinner"></div><p>Ouverture de l\'espace…</p></div>';
       V.fetchVault().then(function (v) { if (!v || v.v !== 1 || v.app !== 'peter-consulting') throw new Error('non_initialise'); return V.unlockWithDataKey(v, saved.dataKey); }).then(function (u) {
-        vault = null; return V.fetchVault().then(function (v) { vault = v; state = C.migrate(u.state); dataKey = u.dataKeyB64; tab = 'bord'; listMonth = C.monthKey(); saving = 'saved'; render(); startPolling(); });
+        vault = null; return V.fetchVault().then(function (v) { vault = v; state = C.migrate(u.state); dataKey = u.dataKeyB64; tab = 'bord'; listMonth = C.monthKey(); analysePeriode = 'tous'; analyseLimit = 12; saving = 'saved'; render(); startPolling(); });
       }).catch(function () { try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {} renderLogin(); });
     } else renderLogin();
   }
