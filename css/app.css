@@ -187,3 +187,7 @@ textarea{min-height:78px;resize:vertical}
 .install-box{border:1px solid #CFE1F3;background:#F4F9FE;border-radius:14px;padding:12px;margin-top:14px}.install-box .btn{margin-top:2px}.install-help-show{color:#0B5FA5!important;font-weight:700}
 
 .install-banner-wrap{max-width:1060px;margin:14px auto 0;padding:0 14px}.install-banner{display:flex;align-items:center;gap:12px;justify-content:space-between;margin-top:0}.install-banner-text{min-width:0}.install-banner .btn{flex:none;white-space:nowrap;width:auto;padding:11px 14px}@media(max-width:520px){.install-banner{align-items:stretch;flex-direction:column}.install-banner .btn{width:100%}}
+
+/* Navigation à 7 onglets (espace propriétaire) */
+.bottom-nav.dense .nav-btn{font-size:.62rem;padding-left:0;padding-right:0}
+.bottom-nav.dense .nav-ico{width:34px}
