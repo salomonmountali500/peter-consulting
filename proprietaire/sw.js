@@ -1,5 +1,5 @@
-const CACHE = 'pc-proprio-v1';
-const SHELL = ['./index.html', '../css/app.css?v=1', '../js/core.js?v=1', '../js/vault.js?v=1', '../js/app.js?v=1', '../assets/logo.png', '../assets/favicon.png', '../assets/owner-192.png', '../assets/owner-512.png'];
+const CACHE = 'pc-proprio-v2';
+const SHELL = ['./index.html', '../css/app.css?v=2', '../js/core.js?v=2', '../js/vault.js?v=2', '../js/app.js?v=2', '../assets/logo.png', '../assets/favicon.png', '../assets/owner-192.png', '../assets/owner-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('pc-proprio-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
